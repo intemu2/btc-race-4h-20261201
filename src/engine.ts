@@ -38,7 +38,12 @@ let ddSold = false;
 let equityPeak = 0n;
 
 let chunksOut = 0;
-let entryClosesSum = 0n;
+// Antrean FIFO close beli tiap chunk sleeve yang masih dipegang, agar
+// harga rata-rata sisa posisi selalu dari chunk yang benar-benar masih
+// ada. Versi sebelumnya mengurangi entryClosesSum dengan avgEntry saat
+// jual, sehingga rata-rata melenceng setelah beberapa siklus beli/jual
+// pada close berbeda (chunk yang tersisa bukan chunk rata-rata).
+let chunkEntries: bigint[] = [];
 let lastChunkBuyIdx = -1;
 let cycles = 0;
 let cooldownUntil = -1;
@@ -82,7 +87,7 @@ export function decide(state: BarsState, idx: number): Order | null {
         if (coreChunksDone >= CORE_CHUNKS) coreDone = true;
       } else {
         chunksOut += 1;
-        entryClosesSum += pendingBuy.entryClose;
+        chunkEntries.push(pendingBuy.entryClose);
         lastChunkBuyIdx = idx;
         cycles += 1;
       }
@@ -94,7 +99,7 @@ export function decide(state: BarsState, idx: number): Order | null {
     if (qty <= pendingSell.qtyBefore - pendingSell.qty) {
       if (pendingSell.kind === 'chunk') {
         chunksOut -= 1;
-        entryClosesSum -= pendingSell.entryClose;
+        chunkEntries.shift();
         cooldownUntil = idx + COOLDOWN_BARS;
       } else {
         entriesStopped = true;
@@ -127,7 +132,9 @@ export function decide(state: BarsState, idx: number): Order | null {
 
   // Sleeve sell: 1 chunk bila TP kena atau time-stop habis.
   if (chunksOut > 0) {
-    const avgEntry = entryClosesSum / BigInt(chunksOut);
+    let entriesSum = 0n;
+    for (const e of chunkEntries) entriesSum += e;
+    const avgEntry = entriesSum / BigInt(chunksOut);
     const tpHit = avgEntry > 0n && close * 10000n >= avgEntry * (10000n + BigInt(TP2_BPS));
     const timeHit = lastChunkBuyIdx >= 0 && idx - lastChunkBuyIdx >= HOLD_BARS;
     if (tpHit || timeHit) {
